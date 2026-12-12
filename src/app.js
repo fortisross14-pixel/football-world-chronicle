@@ -478,6 +478,7 @@ const ICON_PATHS = {
   search: '<circle cx="10.8" cy="10.8" r="6.4"/><path d="m19.8 19.8-4.4-4.4"/>',
   save: '<path d="M7 17.6h10.4a3.9 3.9 0 0 0 .6-7.8 6 6 0 0 0-11.5-1.4A4.6 4.6 0 0 0 7 17.6Z"/><path d="M12 15.8V10M9.6 12.2 12 9.8l2.4 2.4"/>',
   load: '<path d="M7 17.6h10.4a3.9 3.9 0 0 0 .6-7.8 6 6 0 0 0-11.5-1.4A4.6 4.6 0 0 0 7 17.6Z"/><path d="M12 9.8v5.8M9.6 13.4 12 15.8l2.4-2.4"/>',
+  install: '<rect x="6.4" y="2.8" width="11.2" height="18.4" rx="2.2"/><path d="M12 7.6v6.6M9.4 11.8 12 14.4l2.6-2.6M10.4 18.2h3.2"/>',
   key: '<circle cx="8" cy="15.2" r="3.8"/><path d="m10.8 12.4 8.6-8.6M16.2 7l2.4 2.4M14 9.2l1.8 1.8"/>',
   reset: '<path d="M4.6 12.2A7.4 7.4 0 1 0 6.8 6.8"/><path d="M4.6 4.4v4h4"/>',
   more: '<circle cx="5.6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18.4" cy="12" r="1.2" fill="currentColor"/>',
@@ -657,6 +658,7 @@ function topbar(currentRoute = route()) {
           <button role="menuitem" data-action="cloud-load">${icon('load')}<span>Load from cloud</span></button>
           <button role="menuitem" data-action="cloud-code">${icon('key')}<span>Cloud code</span></button>
           <hr>
+          ${installMenuItem()}
           <button role="menuitem" class="danger" data-action="reset-world">${icon('reset')}<span>Reset universe</span></button>
           <p class="sys-version">Football World Chronicle v${APP_VERSION}</p>
         </div>
@@ -5516,6 +5518,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'watch-postseason-match' || action === 'continue-postseason-match') runPostseasonContinuousMatch();
   if (action === 'continue-postseason-penalties') runPostseasonPenaltyShootout();
   if (action === 'pause-postseason-match') pausePostseasonMatch();
+  if (action === 'install-app') await installApp();
   if (action === 'quick-postseason-match') await quickPostseasonMatch();
   if (action === 'postseason-speed') {
     postseasonPlaybackSpeed = [1, 2, 4].includes(Number(target.dataset.speed)) ? Number(target.dataset.speed) : 1;
@@ -5647,4 +5650,39 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('DOMContentLoaded', async () => {
   state = await loadState();
   render();
+  registerServiceWorker();
 });
+
+// ── Installable app (PWA) ──
+// Chrome, Edge and Android offer a real install prompt; Safari installs from the Share menu.
+let installPromptEvent = null;
+const isStandalone = () => typeof window.matchMedia === 'function' && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: window-controls-overlay)').matches || window.navigator?.standalone === true);
+const isAppleDevice = () => typeof navigator !== 'undefined' && /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent || '') && !/Chrome|Chromium|Edg\//.test(navigator.userAgent || '');
+
+function installMenuItem() {
+  if (isStandalone()) return `<p class="sys-status">${icon('install')} Running as an installed app</p><hr>`;
+  return `<button role="menuitem" data-action="install-app">${icon('install')}<span>Install app</span></button><hr>`;
+}
+
+async function installApp() {
+  if (installPromptEvent) {
+    installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice.catch(() => null);
+    installPromptEvent = null;
+    if (choice?.outcome === 'accepted') toast('Installing Football World Chronicle.');
+    render();
+    return;
+  }
+  if (isAppleDevice()) toast('In Safari: Share, then "Add to Home Screen" (on a Mac: File, then "Add to Dock").');
+  else toast('Use your browser menu and choose "Install Football World Chronicle" (or "Add to Home screen").');
+}
+
+function registerServiceWorker() {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return;
+  navigator.serviceWorker.register('./sw.js').catch((error) => console.warn('Service worker not registered', error));
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPromptEvent = event; });
+  window.addEventListener('appinstalled', () => { installPromptEvent = null; toast('Installed. Open Football World Chronicle from your apps.'); });
+}

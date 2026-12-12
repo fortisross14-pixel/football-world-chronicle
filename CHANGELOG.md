@@ -1,5 +1,11 @@
 # v4 match engine and player model (in progress)
 
+## v4.8.1 — Installable app
+
+- The game installs as an app (PWA): "Install app" in the ••• menu opens the browser's install prompt (Chrome, Edge, Android); on Safari it explains Share → Add to Home Screen / Add to Dock. Installed, the menu says so.
+- Works offline once opened: code and styles load from the network first and fall back to a cached copy; portraits, crests, flags and fonts are cached as they are seen. Cloud save still needs a connection.
+- App icon from the shield logo (normal and maskable), manifest and favicon.
+
 ## v4.8 — Match controls on top, personality, motion
 
 ### Showcase matches
