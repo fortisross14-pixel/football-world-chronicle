@@ -81,6 +81,7 @@ import {
   getOffseasonPeople,
 } from './engine.js';
 import { styleMatchup, styleMatchupSummary } from './match-engine.js';
+import { playerPersona, coachPersona, goalCelebration, coachPreMatchQuote, coachPostMatchQuote } from './personality.js';
 import { playerPortrait as visualPlayerPortrait, coachPortrait as visualCoachPortrait, clubLogoUrls, competitionEmblem } from './visuals.js';
 
 let state = null;
@@ -481,6 +482,7 @@ const ICON_PATHS = {
   reset: '<path d="M4.6 12.2A7.4 7.4 0 1 0 6.8 6.8"/><path d="M4.6 4.4v4h4"/>',
   more: '<circle cx="5.6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18.4" cy="12" r="1.2" fill="currentColor"/>',
   play: '<path d="M7.6 5.6v12.8L17.8 12 7.6 5.6Z" fill="currentColor" stroke="none"/>',
+  pause: '<path d="M8 5.5v13M16 5.5v13" stroke-width="3"/>',
   forward: '<path d="M3.8 6.2v11.6l7.6-5.8-7.6-5.8ZM12.4 6.2v11.6L20 12l-7.6-5.8Z" fill="currentColor" stroke="none"/>',
   skip: '<path d="M4.8 6.2v11.6l8-5.8-8-5.8Z" fill="currentColor" stroke="none"/><path d="M17.6 6v12" stroke-width="2.4"/>',
   star: '<path d="m12 3.9 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8L12 3.9Z"/>',
@@ -2751,7 +2753,7 @@ function livePitch(view, ratings) {
 }
 
 // Commentary feed rows: each tied to its team (crest, side alignment, team colour).
-function showcaseFeed(match, events, uptoMinute, { newestFirst = true, limit = 16 } = {}) {
+function showcaseFeed(match, events, uptoMinute, { newestFirst = true, limit = 16, fresh = false } = {}) {
   // Row text is HTML: player and team names are links, the rest is fixed wording.
   const name = (id) => { const player = id ? playerById(id) : null; return player ? `<a class="player-link" href="#/player/${esc(player.id)}/overview">${esc(player.name)}</a>` : 'A squad player'; };
   const score = { home: 0, away: 0 };
@@ -2767,8 +2769,8 @@ function showcaseFeed(match, events, uptoMinute, { newestFirst = true, limit = 1
     if (event.type === 'goal') {
       score[side] += 1;
       text = `GOAL · ${name(event.scorerId)}${event.penalty ? ' (pen)' : ''}${event.assistId ? ` · assist ${name(event.assistId)}` : ''}`;
-    } else if (event.type === 'yellow') text = `Yellow card · ${name(event.playerId)}`;
-    else if (event.type === 'red') text = `Red card · ${name(event.playerId)}`;
+    } else if (event.type === 'yellow') text = `Yellow card · ${name(event.playerId)}${playerById(event.playerId)?.traits?.includes('hot_headed') ? ' <small>· the temper flares again</small>' : ''}`;
+    else if (event.type === 'red') text = `Red card · ${name(event.playerId)}${playerById(event.playerId)?.traits?.includes('hot_headed') ? ' <small>· saw it coming</small>' : ''}`;
     else if (event.type === 'sub') {
       const trailing = score[side] < score[otherSide(side)];
       text = event.reason === 'injury' ? `Injury · ${name(event.outId)} off, ${name(event.inId)} on`
@@ -2799,7 +2801,7 @@ function showcaseFeed(match, events, uptoMinute, { newestFirst = true, limit = 1
   if (!shown.length) return '<div class="live-event-empty">Kick-off. No major events yet.</div>';
   return shown.map((row) => {
     const teamId = sideTeam(match, row.side);
-    return `<div class="sc-event ${row.side} ${row.kind}" style="--team-accent:${teamAccent(teamId, match.isInternational)}"><span class="sc-event-team">${postseasonTeamMark(teamId, match.isInternational, 'xs')}</span><b>${minuteText(row.event)}</b><span class="sc-event-text">${row.text}</span></div>`;
+    return `<div class="sc-event ${row.side} ${row.kind}${fresh && row.event.minute === uptoMinute ? ' is-new' : ''}" style="--team-accent:${teamAccent(teamId, match.isInternational)}"><span class="sc-event-team">${postseasonTeamMark(teamId, match.isInternational, 'xs')}</span><b>${minuteText(row.event)}</b><span class="sc-event-text">${row.text}</span></div>`;
   }).join('');
 }
 
@@ -2823,6 +2825,16 @@ function competitionGoalsBefore(match, playerId, eventsSoFar) {
   }
   for (const event of eventsSoFar) if (event.type === 'goal' && event.scorerId === playerId) goals += 1;
   return goals;
+}
+
+// A burst of paper in the scoring side's colours (pure CSS; skipped with reduced motion).
+function confetti(colors, count = 18, mode = 'burst') {
+  return `<span class="confetti ${mode}" aria-hidden="true">${Array.from({ length: count }, (_, index) => {
+    const angle = (index / count) * 360 + (index % 3) * 11;
+    const distance = 90 + ((index * 53) % 120);
+    const color = colors[index % colors.length];
+    return `<i style="--a:${angle}deg;--d:${distance}px;--c:${color};--delay:${(index % 6) * 40}ms;--x:${(index * 37) % 100}%;--spin:${(index % 2 ? 1 : -1) * (180 + index * 23)}deg"></i>`;
+  }).join('')}</span>`;
 }
 
 // The moment for the current minute: goal takeover, or a smaller penalty / red card / save moment.
@@ -2850,7 +2862,7 @@ function showcaseMoment(match, tick, eventsBefore) {
     if (goal.penalty) lines.push('PENALTY');
     const career = scorer ? competitionGoalsBefore(match, scorer.id, eventsBefore) + 1 : 0;
     const context = scorer && career > 1 ? `his ${ORDINAL(career)} ${competitionLabel(match.competitionId)} goal` : scorer ? `his first ${competitionLabel(match.competitionId)} goal` : '';
-    return `<div class="sc-goal-moment" style="${postseasonGoalTheme(teamId, match.isInternational)}" role="status"><div class="sc-goal-crest">${postseasonTeamMark(teamId, match.isInternational, 'lg')}</div>${scorer ? `<div class="sc-goal-portrait">${playerPortrait(scorer, 'lg')}</div>` : ''}<div class="sc-goal-copy"><span class="sc-goal-word">GOAL</span><strong>${esc(scorer?.name || 'A squad player')}</strong>${assist ? `<small>Assist ${esc(assist.name)}</small>` : ''}${context ? `<small>${esc(context)}</small>` : ''}${lines.length ? `<div class="sc-goal-tags">${lines.map((line) => `<em>${esc(line)}</em>`).join('')}</div>` : ''}</div><div class="sc-goal-score"><b class="${goal.side === 'home' ? 'flip' : ''}">${after.home}</b><i>–</i><b class="${goal.side === 'away' ? 'flip' : ''}">${after.away}</b></div></div>`;
+    return `<div class="sc-goal-moment" style="${postseasonGoalTheme(teamId, match.isInternational)}" role="status">${confetti([teamAccent(teamId, match.isInternational), '#ffffff', '#e9b949'])}<div class="sc-goal-crest">${postseasonTeamMark(teamId, match.isInternational, 'lg')}</div>${scorer ? `<div class="sc-goal-portrait">${playerPortrait(scorer, 'lg')}</div>` : ''}<div class="sc-goal-copy"><span class="sc-goal-word">GOAL</span><strong>${esc(scorer?.name || 'A squad player')}</strong>${assist ? `<small>Assist ${esc(assist.name)}</small>` : ''}${context ? `<small>${esc(context)}</small>` : ''}${scorer ? `<small class="sc-goal-celebration">${esc(goalCelebration(scorer, state.season))}</small>` : ''}${lines.length ? `<div class="sc-goal-tags">${lines.map((line) => `<em>${esc(line)}</em>`).join('')}</div>` : ''}</div><div class="sc-goal-score"><b class="${goal.side === 'home' ? 'flip' : ''}">${after.home}</b><i>–</i><b class="${goal.side === 'away' ? 'flip' : ''}">${after.away}</b></div></div>`;
   }
   const red = now.find((event) => event.type === 'red');
   const save = now.find((event) => event.type === 'chance' && (event.outcome === 'saved' || event.outcome === 'penalty-saved'));
@@ -2987,9 +2999,24 @@ function preGameScreen(match) {
     </div>
     <section class="panel sc-panel"><div class="panel-head"><h3>The matchup</h3></div><p class="sc-stakes">${esc(stakesLine(match))}</p>${match.styles ? `<p class="sc-tactics">${esc(tacticalMatchupLine(match))}</p>` : ''}${oddsProbabilityBar(match)}</section>
     <div class="sc-pre-grid">${preGameTeamColumn(match, 'home')}${preGameTeamColumn(match, 'away')}</div>
+    ${preMatchPress(match)}
     ${headToHead(match)}
     ${pitches}
   </div>`;
+}
+
+// What both coaches told the press before kick-off.
+function preMatchPress(match) {
+  const intl = match.isInternational;
+  const final = /^final$/i.test(String(match.stage || ''));
+  const rows = ['home', 'away'].map((side, index) => {
+    const coach = teamCoach(sideTeam(match, side), intl);
+    if (!coach) return '';
+    const odds = match.odds || [0.4, 0.2, 0.4];
+    const favourite = (index === 0 ? odds[0] : odds[2]) >= (index === 0 ? odds[2] : odds[0]);
+    return `<div class="sc-coach-quote">${coachPortrait(coach, 'sm')}<div><span>${coachLink(coach.id)}</span><q>${esc(coachPreMatchQuote(coach, { favourite, final }))}</q></div></div>`;
+  }).filter(Boolean);
+  return rows.length ? `<section class="panel sc-panel"><div class="panel-head"><h3>Pre-match press</h3></div><div class="sc-post-coaches">${rows.join('')}</div></section>` : '';
 }
 
 function scoreboard(match, tick, clockLabel, extra = '') {
@@ -3013,16 +3040,49 @@ function liveScreen(match, context) {
   const awayView = liveLineup(match, 'away', events);
   const intl = match.isInternational;
   return `<div class="sc-live">
+    <div class="sc-controlbar" role="toolbar" aria-label="Match controls">${actions}</div>
     <div class="showcase-modal-head"><span class="showcase-comp">${competitionLink(match.competitionId, match.competitionName)}</span><h3>${esc(match.stage || 'Knockout')}</h3></div>
     ${scoreboard(match, tick, clockLabel, extra)}
     ${showcaseMoment(match, tick, before)}
+    ${livePitchTracker(match, tick, index)}
     ${momentumBar(match, tick.minute)}
     <div class="sc-live-grid">
-      <div class="sc-feed"><span class="block-label">Match events</span>${penaltyKicks?.length ? shootoutFeed(match, penaltyKicks.slice().reverse()) : ''}${showcaseFeed(match, events, tick.minute)}</div>
+      <div class="sc-feed"><span class="block-label">Match events</span>${penaltyKicks?.length ? shootoutFeed(match, penaltyKicks.slice().reverse()) : ''}${showcaseFeed(match, events, tick.minute, { fresh: postseasonAnimating })}</div>
       <div class="sc-side"><div class="sc-lineups"><div><span class="block-label">${teamTextLink(match.homeId, intl)}</span>${livePitch(homeView, ratings)}</div><div><span class="block-label">${teamTextLink(match.awayId, intl)}</span>${livePitch(awayView, ratings)}</div></div>${liveStats(match, tick, events)}</div>
     </div>
-    <div class="showcase-modal-actions">${actions}</div>
   </div>`;
+}
+
+// A small pitch that follows the play: the ball drifts with possession and jumps to
+// whichever box the minute's chance, corner or goal came from. Each repaint animates
+// from where the ball was last drawn, so the live screen keeps moving between minutes.
+let lastBallSpot = { matchId: null, x: 50, y: 50 };
+function ballSpot(match, tick, index) {
+  const events = tick.minuteEvents || [];
+  const seed = (index * 37 + String(match.id).length * 11) % 100;
+  const jitter = (range) => ((seed * 7919) % (range * 2 + 1)) - range;
+  const key = events.find((event) => event.type === 'goal') || events.find((event) => event.type === 'chance') || events.find((event) => ['shotOnTarget', 'shotOffTarget'].includes(event.type)) || events.find((event) => event.type === 'corner');
+  if (key && (key.side === 'home' || key.side === 'away')) {
+    const attackRight = key.side === 'home';
+    const depth = key.type === 'goal' ? 97 : key.type === 'corner' ? 96 : key.type === 'chance' ? 88 : 82;
+    const y = key.type === 'corner' ? (seed % 2 ? 4 : 96) : key.type === 'goal' ? 50 : 50 + jitter(18);
+    return { x: attackRight ? depth : 100 - depth, y, kind: key.type, side: key.side };
+  }
+  const possession = Number(tick.home?.possession ?? 50);
+  return { x: Math.max(18, Math.min(82, 50 + (possession - 50) * 1.4 + jitter(16))), y: 50 + jitter(28), kind: 'play', side: possession >= 50 ? 'home' : 'away' };
+}
+
+function livePitchTracker(match, tick, index) {
+  const spot = ballSpot(match, tick, index);
+  const from = lastBallSpot.matchId === match.id ? lastBallSpot : { x: 50, y: 50 };
+  lastBallSpot = { matchId: match.id, x: spot.x, y: spot.y };
+  const intl = match.isInternational;
+  const home = teamAccent(match.homeId, intl);
+  const away = teamAccent(match.awayId, intl);
+  const label = spot.kind === 'goal' ? 'GOAL' : spot.kind === 'chance' ? 'Big chance' : spot.kind === 'corner' ? 'Corner' : spot.kind === 'play' ? 'In possession' : 'Shot';
+  const team = getEntityName(state, sideTeam(match, spot.side), intl);
+  const moving = postseasonAnimating ? ' moving' : '';
+  return `<div class="sc-pitch-track" style="--home:${home};--away:${away}" aria-hidden="true"><div class="sc-pitch${moving}"><i class="sc-pitch-half"></i><i class="sc-pitch-circle"></i><i class="sc-pitch-box left"></i><i class="sc-pitch-box right"></i><span class="sc-ball${spot.kind === 'goal' ? ' scored' : ''}" style="--fx:${from.x}%;--fy:${from.y}%;--tx:${spot.x}%;--ty:${spot.y}%"></span>${spot.kind !== 'play' ? `<span class="sc-pitch-ping ${spot.kind}" style="left:${spot.x}%;top:${spot.y}%"></span>` : ''}</div><span class="sc-pitch-caption"><b style="color:${spot.side === 'home' ? home : away}">${esc(team)}</b> ${esc(label)}</span></div>`;
 }
 
 function fullTimeMeaning(match) {
@@ -3050,7 +3110,7 @@ function trophyCelebration(match) {
   const club = intl ? null : clubById(match.winnerId);
   const squad = [...(match.lineups?.[side]?.xi || []), ...(match.lineups?.[side]?.bench || [])].map((row) => row.playerId).filter(Boolean);
   const captain = club?.captainId && squad.includes(club.captainId) ? playerById(club.captainId) : squad.map(playerById).filter(Boolean).sort((a, b) => b.rating - a.rating)[0];
-  return `<section class="sc-trophy" style="${postseasonGoalTheme(match.winnerId, intl)}"><div class="sc-trophy-crest">${postseasonTeamMark(match.winnerId, intl, 'lg')}</div><div><span class="sc-goal-word">CHAMPIONS</span><strong>${teamLink(match.winnerId, intl)}</strong><small>${competitionLink(match.competitionId, match.competitionName)}</small></div>${captain ? `<a class="sc-trophy-captain" href="#/player/${esc(captain.id)}/overview">${playerPortrait(captain, 'md')}<span>Captain ${esc(captain.name)} lifts the trophy</span></a>` : ''}</section>`;
+  return `<section class="sc-trophy" style="${postseasonGoalTheme(match.winnerId, intl)}">${confetti([teamAccent(match.winnerId, intl), '#e9b949', '#ffffff'], 36, 'rain')}<div class="sc-trophy-crest">${postseasonTeamMark(match.winnerId, intl, 'lg')}</div><div><span class="sc-goal-word">CHAMPIONS</span><strong>${teamLink(match.winnerId, intl)}</strong><small>${competitionLink(match.competitionId, match.competitionName)}</small></div>${captain ? `<a class="sc-trophy-captain" href="#/player/${esc(captain.id)}/overview">${playerPortrait(captain, 'md')}<span>Captain ${esc(captain.name)} lifts the trophy</span></a>` : ''}</section>`;
 }
 
 function ratingsTable(match, side, ratings) {
@@ -3082,6 +3142,7 @@ function fullTimeScreen(match, context) {
   const timeline = goals.map((goal) => `<div class="sc-event ${goal.side} goal" style="--team-accent:${teamAccent(sideTeam(match, goal.side), intl)}"><span class="sc-event-team">${postseasonTeamMark(sideTeam(match, goal.side), intl, 'xs')}</span><b>${minuteText(goal)}</b><span class="sc-event-text">${goal.scorerId ? playerLink(goal.scorerId) : 'A squad player'}${goal.penalty ? ' (pen)' : ''}${goal.assistId ? ` <small>assist ${playerLink(goal.assistId, false)}</small>` : ''}${lastWinning === goal ? ' <em class="sc-tag">LATE WINNER</em>' : ''}</span></div>`).join('') || '<div class="empty-state compact">No goals.</div>';
   const penalties = match.penalties ? `<p class="sc-stakes">${teamTextLink(match.winnerId, intl)} win ${Math.max(match.penalties.home, match.penalties.away)}–${Math.min(match.penalties.home, match.penalties.away)} on penalties.</p>` : '';
   return `<div class="sc-post">
+    <div class="sc-controlbar" role="toolbar" aria-label="Match controls"><span class="showcase-break-chip ft">FULL TIME</span><span class="sc-bar-score">${match.finalScore.home}–${match.finalScore.away}</span><span class="sc-bar-spacer"></span><button class="primary-button" data-action="close-postseason-match">Back to the Showcase</button></div>
     <div class="showcase-modal-head"><span class="showcase-comp">${competitionLink(match.competitionId, match.competitionName)}</span><h3>${esc(match.stage || 'Knockout')} · Full time</h3></div>
     <div class="showcase-scoreboard"><div>${postseasonTeamMark(match.homeId, intl, 'lg')}<strong>${teamLink(match.homeId, intl)}</strong></div><div class="showcase-score"><span>FT</span><b>${match.finalScore.home}</b><i>–</i><b>${match.finalScore.away}</b>${extra}</div><div>${postseasonTeamMark(match.awayId, intl, 'lg')}<strong>${teamLink(match.awayId, intl)}</strong></div></div>
     ${trophyCelebration(match)}
@@ -3090,7 +3151,7 @@ function fullTimeScreen(match, context) {
       <section class="panel sc-panel"><div class="panel-head"><h3>Goals</h3></div><div class="sc-feed">${timeline}</div>${momentumBar(match, 200, { full: true })}${liveStats(match, tick, events)}</section>
       <section class="panel sc-panel">${motm ? `<a class="sc-motm" href="#/player/${esc(motm.id)}/overview">${playerPortrait(motm, 'lg')}<div><span class="block-label">Man of the Match</span><strong>${esc(motm.name)}</strong><b>${motmRating != null ? Number(motmRating).toFixed(1) : ''}</b></div></a>` : ''}<div class="sc-ratings-grid">${ratingsTable(match, 'home', ratings)}${ratingsTable(match, 'away', ratings)}</div></section>
     </div>
-    <div class="sc-post-coaches">${['home', 'away'].map((side) => { const coach = teamCoach(sideTeam(match, side), intl); return coach ? `<div>${coachPortrait(coach, 'sm')}<span>${coachLink(coach.id)}</span></div>` : ''; }).join('')}</div>
+    <div class="sc-post-coaches">${['home', 'away'].map((side) => { const coach = teamCoach(sideTeam(match, side), intl); if (!coach) return ''; const teamId = sideTeam(match, side); const result = !match.winnerId ? 'drew' : match.winnerId === teamId ? 'won' : 'lost'; return `<div class="sc-coach-quote ${result}">${coachPortrait(coach, 'sm')}<div><span>${coachLink(coach.id)}</span><q>${esc(coachPostMatchQuote(coach, result))}</q></div></div>`; }).join('')}</div>
     <div class="showcase-modal-actions"><button class="primary-button" data-action="close-postseason-match">Back to the Showcase</button></div>
   </div>`;
 }
@@ -3118,18 +3179,22 @@ function postseasonMatchModal() {
   const pauseReason = postseasonPauseReason || match.liveProgress?.pauseReason || null;
   const phase = match.resolved ? 'post' : (!postseasonAnimating && !pauseReason && index === 0 && !visiblePenaltyCount) ? 'pre' : 'live';
   let actions = '';
+  const barScore = `<span class="sc-bar-score">${tick.homeGoals}–${tick.awayGoals}</span>`;
+  const speeds = `<div class="showcase-speed-control" role="group" aria-label="Playback speed">${[1, 2, 4].map((speed) => `<button class="${postseasonPlaybackSpeed === speed ? 'active' : ''}" data-action="postseason-speed" data-speed="${speed}" aria-pressed="${postseasonPlaybackSpeed === speed}">${speed}×</button>`).join('')}</div>`;
+  const quick = '<button class="control-button" data-action="quick-postseason-match">Quick Simulate</button>';
+  const breakBar = (chip, action, label) => `<span class="showcase-break-chip whistle">${chip}</span>${barScore}<span class="sc-bar-spacer"></span>${speeds}<button class="primary-button" data-action="${action}">${label}</button>${quick}`;
   if (postseasonAnimating) {
-    actions = `<span class="showcase-live-chip">● LIVE · ${penaltyStage ? 'shootout' : `minute ${tick.minute}`}</span><div class="showcase-speed-control"><button class="${postseasonPlaybackSpeed === 1 ? 'active' : ''}" data-action="postseason-speed" data-speed="1">1×</button><button class="${postseasonPlaybackSpeed === 2 ? 'active' : ''}" data-action="postseason-speed" data-speed="2">2×</button></div>`;
+    actions = `<span class="showcase-live-chip"><i aria-hidden="true" style="animation-delay:-${Date.now() % 1400}ms"></i>LIVE · ${penaltyStage ? 'shootout' : esc(tick.label || `${tick.minute}'`)}</span>${barScore}<span class="sc-bar-spacer"></span>${speeds}${penaltyStage ? '' : `<button class="control-button" data-action="pause-postseason-match" title="Pause (Space)">${icon('pause')}<span>Pause</span></button>`}${penaltyStage ? '' : quick}`;
   } else if (pauseReason === 'half') {
-    actions = '<span class="showcase-break-chip">HALF TIME</span><button class="primary-button" data-action="continue-postseason-match">Continue Second Half</button><button class="control-button" data-action="quick-postseason-match">Quick Simulate</button>';
+    actions = breakBar('HALF TIME', 'continue-postseason-match', 'Continue Second Half');
   } else if (pauseReason === 'regulation') {
-    actions = '<span class="showcase-break-chip">END OF REGULATION</span><button class="primary-button" data-action="continue-postseason-match">Continue to Extra Time</button><button class="control-button" data-action="quick-postseason-match">Quick Simulate</button>';
+    actions = breakBar('END OF REGULATION', 'continue-postseason-match', 'Continue to Extra Time');
   } else if (pauseReason === 'extra-half') {
-    actions = '<span class="showcase-break-chip">EXTRA-TIME HALF</span><button class="primary-button" data-action="continue-postseason-match">Continue Extra Time</button><button class="control-button" data-action="quick-postseason-match">Quick Simulate</button>';
+    actions = breakBar('EXTRA-TIME HALF', 'continue-postseason-match', 'Continue Extra Time');
   } else if (pauseReason === 'penalties') {
-    actions = '<span class="showcase-break-chip">END OF EXTRA TIME</span><button class="primary-button" data-action="continue-postseason-penalties">Continue to Penalties</button><button class="control-button" data-action="quick-postseason-match">Quick Simulate</button>';
+    actions = breakBar('END OF EXTRA TIME', 'continue-postseason-penalties', 'Continue to Penalties');
   } else {
-    actions = '<button class="primary-button" data-action="watch-postseason-match">Resume</button><button class="control-button" data-action="quick-postseason-match">Quick Simulate</button>';
+    actions = `<span class="showcase-break-chip">${pauseReason === 'paused' ? 'PAUSED' : 'READY'}</span>${barScore}<span class="sc-bar-spacer"></span>${speeds}<button class="primary-button" data-action="watch-postseason-match" title="Resume (Space)">${icon('play')}<span>Resume</span></button>${quick}`;
   }
   const context = { tick, index, events, clockLabel, extra: `${agg}${pen}`, actions, penaltyKicks: penaltyStage ? visiblePenalties : null };
   const body = phase === 'pre' ? preGameScreen(match) : phase === 'post' ? fullTimeScreen(match, context) : liveScreen(match, context);
@@ -3477,15 +3542,15 @@ function nationLink(nationality) {
   return nation ? `<a href="#/nation/${esc(nation.id)}/overview">${label}</a>` : `<span>${label}</span>`;
 }
 
-function profileHero({ kind, rarity, portrait, badges, name, meta, facts, rating, ratingLabel, follow, corner = '' }) {
+function profileHero({ kind, rarity, portrait, badges, name, meta, facts, rating, ratingLabel, follow, corner = '', tagline = '' }) {
   return `<section class="profile-hero ${kind}-hero rarity-frame-${esc(rarity)}">
     <div class="profile-portrait">${portrait}${corner ? `<span class="position-corner">${corner}</span>` : ''}</div>
     <div class="profile-main">
-      <h1>${esc(name)}</h1>
+      <h1>${esc(name)}</h1>${tagline ? `<span class="hero-nickname">“${esc(tagline)}”</span>` : ''}
       <div class="hero-meta">${badges}${meta}</div>
-      <dl class="hero-facts">${facts.map(([label, value, note]) => `<div><dt>${label}</dt><dd>${value}</dd>${note ? `<small>${note}</small>` : ''}</div>`).join('')}</dl>
+      <dl class="hero-facts">${facts.map(([label, value, note]) => `<div><dt>${label}</dt><dd data-countup>${value}</dd>${note ? `<small>${note}</small>` : ''}</div>`).join('')}</dl>
     </div>
-    <div class="hero-side"><div class="rating-orbit"><strong>${rating}</strong><span>${ratingLabel}</span></div>${follow}</div>
+    <div class="hero-side"><div class="rating-orbit" style="--fill:${Math.max(0, Math.min(100, Number(rating) || 0))}"><svg class="rating-ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47" pathLength="100"></circle></svg><strong data-countup>${rating}</strong><span>${ratingLabel}</span></div>${follow}</div>
   </section>`;
 }
 
@@ -3514,7 +3579,8 @@ function playerPage(id, tabRaw = 'overview') {
     badges: `${rarityBadge(player.rarity)}${player.realWorldId ? '<span class="historical-icon-badge">Historical icon</span>' : ''}`,
     name: player.name, meta,
     facts: [['Games', fmt(totals.games)], ['Goals', fmt(totals.goals)], ['Avg rating', totals.averageRating ? totals.averageRating.toFixed(2) : '—'], ['Trophies', career.honours.length], ['Caps', `${career.international.caps}<small>/${career.international.goals}</small>`], ['Value', money(player.marketValue)]],
-    rating: player.rating, ratingLabel: 'ABILITY', follow: favoriteButton('player', player.id)
+    rating: player.rating, ratingLabel: 'ABILITY', follow: favoriteButton('player', player.id),
+    tagline: playerPersona(player, state.season)?.nickname || ''
   });
   const heading = `${hero}${entityTabs(base, [['overview', 'Overview'], ['career', 'Career'], ['statistics', 'Statistics'], ['honours', 'Honours & records']], tab)}`;
   if (tab === 'statistics') return `${heading}${playerStatisticsPage(player, career)}${playerInjuryPanel(player)}`;
@@ -3529,7 +3595,7 @@ function playerPage(id, tabRaw = 'overview') {
   const careerLabel = CAREER_TYPES[player.careerType]?.label || player.careerType;
   const recentLogs = [...(career.logs || [])].slice(-6).reverse();
   const topHonours = groupedRecords(career.honours, 'competitionName').slice(0, 6);
-  return `${heading}
+  return `${heading}${playerPersonaCard(player)}
     <div class="two-column wide-left section-gap"><div class="stack">${player.status === 'active' ? playerExtrasPanel(player) : ''}<section class="panel"><div class="panel-head"><h3>${esc(careerLabel)}</h3><span class="panel-meta">Career Y${Math.min(player.careerYear + 1, player.careerLength)}/${player.careerLength}</span></div><p class="role-copy">${esc(player.name)} is a ${esc(STAR_RARITIES[player.rarity]?.label || player.rarity)} ${esc(player.roleLabel.toLowerCase())}. ${career.honours.length ? `The career currently includes ${career.honours.length} team trophies.` : 'The first major team trophy is still ahead.'} ${hof ? `Retirement earned induction into the Football Hall of Fame with a legacy score of ${hof.score}.` : player.status === 'retired' ? 'The career ended without Football Hall of Fame induction.' : 'The legacy is still being written.'}</p><div class="staff-effects">${player.status === 'active' ? availabilityChips(player.id) : ''}<span>Base ${player.baseQuality}</span><span>Ages ${player.debutAge || 18}–${(player.debutAge || 18) + player.careerLength}</span><span>${player.realWorldId ? 'Historical icon' : 'Original world star'}</span>${playerLeagueContext(player) ? `<span>${esc(playerLeagueContext(player))}</span>` : ''}</div><div class="spotlight-grid"><article class="spotlight-card"><span>Current team</span><strong>${player.clubId ? teamTextLink(player.clubId, false, 'Club') : 'Free agent'}</strong><small>${player.clubId ? competitionLink(clubById(player.clubId)?.leagueId) : esc(status)}</small></article><article class="spotlight-card"><span>Contract</span><strong>${player.status === 'active' ? (player.contractYears ? `${player.contractYears} yr` : 'Ending now') : 'Closed'}</strong><small>${player.status === 'active' ? 'Career leverage in the market' : 'Career complete'}</small></article><article class="spotlight-card"><span>International</span><strong>${career.international.caps} caps</strong><small>${career.international.goals} goals for country</small></article></div>${player.status === 'active' ? transferInterestLine(player) : ''}</section>
     ${recentLogs.length ? `<section class="panel"><div class="panel-head"><h3>Recent matches</h3><a href="${base}/statistics">Match log</a></div><div class="form-log">${recentLogs.map((log) => `<div class="form-log-row"><span class="form-${String(log.result || '').toLowerCase()}">${esc(log.result || '')}</span><span class="form-log-comp">${competitionEmblem(log.competitionId, 'xs')}${competitionLink(log.competitionId)}</span><span class="form-log-opp">${teamLink(log.opponentId, log.isInternational)}</span><span class="num">${esc(log.score || '')}</span><span class="num">${log.goals ? `${log.goals} G` : ''}${log.assists ? ` ${log.assists} A` : ''}</span><b class="rating-chip ${log.rating >= 8 ? 'high' : log.rating < 6.3 ? 'low' : ''}">${log.rating.toFixed(1)}</b></div>`).join('')}</div></section>` : ''}</div>
     <div class="stack"><section class="panel"><div class="panel-head"><h3>Legacy</h3></div>${hof ? `<div class="legacy-callout"><strong>${icon('trophy')}Football Hall of Fame</strong><span>Inducted ${esc(hof.inductionSeasonLabel)} · Score ${hof.score}</span></div>` : '<div class="empty-state compact">Hall of Fame induction is decided only when the player retires.</div>'}${legends.length ? `<div class="legend-mini-list">${legends.map((row) => `<a href="#/club/${row.clubId}/legacy">${crest(row.clubId, 'xs')}<span>Club legend · ${esc(clubById(row.clubId)?.name || row.clubId)}</span><b>${row.score}</b></a>`).join('')}</div>` : ''}</section>
@@ -3784,14 +3850,15 @@ function coachPage(id, tabRaw = 'overview') {
     kind: 'coach', rarity: coach.rarity, portrait: coachPortrait(coach, 'xl'),
     badges: staffRarityBadge(coach.rarity), name: coach.name, meta,
     facts: [['Games', fmt(totals.games)], ['Wins', fmt(totals.wins)], ['Win rate', winRate], ['Titles', totals.titles], ['Career', `Y${Math.min((coach.careerYear || 0) + 1, coach.careerLength || 1)}<small>/${coach.careerLength || '—'}</small>`]],
-    rating: coach.quality, ratingLabel: 'QUALITY', follow: favoriteButton('coach', coach.id)
+    rating: coach.quality, ratingLabel: 'QUALITY', follow: favoriteButton('coach', coach.id),
+    tagline: coachPersona(coach)?.nickname || ''
   });
   const head = `${hero}${entityTabs(`#/coach/${coach.id}`, [['overview', 'Overview'], ['career', 'Career & statistics'], ['honours', 'Honours']], tab)}`;
   if (tab === 'career') return `${head}${coachTimelinePanel(coach, career, currentJobs)}<section class="panel section-gap"><div class="panel-head"><h3>Career curve · ${esc((coach.careerType || 'stable_prime').replaceAll('_', ' '))}</h3><span class="panel-meta">Year ${Math.min((coach.careerYear || 0) + 1, coach.careerLength || 1)} of ${coach.careerLength || '—'}</span></div><div class="career-curve">${(coach.careerMultipliers || []).map((multiple, index) => `<div class="career-year ${index === coach.careerYear ? 'current' : ''} ${index < coach.careerYear ? 'past' : ''}"><span>Y${index + 1}</span><strong>${Number(multiple).toFixed(2)}</strong><small>${Math.round((coach.baseQuality || coach.quality) * multiple)}</small></div>`).join('')}</div></section>
     <section class="panel section-gap"><div class="panel-head"><h3>Teams coached by season</h3></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Season</th><th>Team</th><th>Type</th><th class="num">G</th><th class="num">W</th><th class="num">D</th><th class="num">L</th><th class="num">GF</th><th class="num">GA</th><th class="num">Win %</th><th class="num">Titles</th></tr></thead><tbody>${timeline.map((row) => `<tr><td><strong>${esc(row.seasonLabel)}</strong></td><td>${teamLink(row.teamId, row.isInternational)}</td><td>${row.isInternational ? 'National team' : 'Club'}</td><td class="num">${row.games}</td><td class="num"><strong>${row.wins}</strong></td><td class="num">${row.draws}</td><td class="num">${row.losses}</td><td class="num">${row.gf}</td><td class="num">${row.ga}</td><td class="num">${row.games ? `${(row.wins / row.games * 100).toFixed(1)}%` : '—'}</td><td class="num">${row.titles ? `<strong class="gold-text">${row.titles}</strong>` : 0}</td></tr>`).join('') || '<tr><td colspan="11">No completed coaching season yet.</td></tr>'}</tbody></table></div></section>
     <section class="panel section-gap"><div class="panel-head"><h3>By competition</h3><span class="panel-meta">${fmt(totals.gf)} scored · ${fmt(totals.ga)} conceded · ${totals.draws} draws · ${totals.losses} losses</span></div><div class="table-scroll"><table class="data-table"><thead><tr><th>Season</th><th>Competition</th><th>Team</th><th class="num">G</th><th class="num">W</th><th class="num">D</th><th class="num">L</th><th class="num">GF</th><th class="num">GA</th><th class="num">CS</th><th class="num">Titles</th></tr></thead><tbody>${competitionRows.map((row) => `<tr><td>${esc(row.seasonLabel)}</td><td>${competitionLink(row.competitionId)}</td><td>${teamLink(row.teamId, row.isInternational)}</td><td class="num">${row.games}</td><td class="num">${row.wins}</td><td class="num">${row.draws}</td><td class="num">${row.losses}</td><td class="num">${row.gf}</td><td class="num">${row.ga}</td><td class="num">${row.cleanSheets || 0}</td><td class="num">${row.titles || 0}</td></tr>`).join('') || '<tr><td colspan="11">No competition records yet.</td></tr>'}</tbody></table></div></section>`;
   if (tab === 'honours') return `${head}<section class="panel"><div class="panel-head"><h3>Career trophies</h3><span class="panel-meta">${career.honours.length} won</span></div>${honoursList(career.honours, 'competitionName')}</section>`;
-  return `${head}${coachChartsPanel(coach, series)}${coachTimelinePanel(coach, career, currentJobs)}<div class="two-column wide-left section-gap"><section class="panel"><div class="panel-head"><h3>${esc(profile?.label || coach.profileLabel)}</h3><span class="panel-meta">Tactical identity</span></div><p class="role-copy">${esc(profile?.description || 'A flexible football coach.')}</p><div class="staff-effects"><span>Focus: ${esc(focus.label)}</span><span>Base quality ${coach.baseQuality || coach.quality}</span><span>${coach.status === 'retired' ? 'Retired' : 'Active career'}</span></div><p class="role-copy">${esc(focus.description)}</p><div class="spotlight-grid"><article class="spotlight-card"><span>Current role</span><strong>${coach.clubId ? teamTextLink(coach.clubId, false, 'Club') : coach.nationalTeamId ? teamTextLink(coach.nationalTeamId, true, 'National team') : 'Free agent'}</strong><small>${coach.clubId ? 'Club football' : coach.nationalTeamId ? 'International football' : 'Available on market'}</small></article><article class="spotlight-card"><span>Current cycle</span><strong>${coach.seasonsInRole || 0} seasons</strong><small>${coach.status === 'retired' ? 'Completed' : 'In current job'}</small></article><article class="spotlight-card"><span>Record</span><strong>${totals.wins} wins</strong><small>${totals.draws} draws · ${totals.losses} losses</small></article></div></section><section class="panel"><div class="panel-head"><h3>Legacy</h3><a href="#/coach/${coach.id}/honours">Honours</a></div><p class="role-copy">${coach.status === 'retired' ? `${esc(coach.name)} completed a ${coach.careerLength}-season coaching career.` : `${esc(coach.name)} is in season ${Math.min((coach.careerYear || 0) + 1, coach.careerLength || 1)} of a planned ${coach.careerLength}-season career.`}</p>${career.honours.length ? `<div class="trophy-cabinet compact">${groupedRecords(career.honours, 'competitionName').slice(0, 6).map((group) => `<div class="trophy-shelf"><span class="trophy-count">${group.years.length}</span><div><strong>${esc(group.name)}</strong><small>${group.years.sort((a, b) => a - b).map((year) => getSeasonLabel(year)).join(' · ')}</small></div></div>`).join('')}</div>` : '<div class="empty-state compact">No trophies yet.</div>'}</section></div>${coachMatchupPanel(coach)}`;
+  return `${head}${coachPersonaCard(coach)}${coachChartsPanel(coach, series)}${coachTimelinePanel(coach, career, currentJobs)}<div class="two-column wide-left section-gap"><section class="panel"><div class="panel-head"><h3>${esc(profile?.label || coach.profileLabel)}</h3><span class="panel-meta">Tactical identity</span></div><p class="role-copy">${esc(profile?.description || 'A flexible football coach.')}</p><div class="staff-effects"><span>Focus: ${esc(focus.label)}</span><span>Base quality ${coach.baseQuality || coach.quality}</span><span>${coach.status === 'retired' ? 'Retired' : 'Active career'}</span></div><p class="role-copy">${esc(focus.description)}</p><div class="spotlight-grid"><article class="spotlight-card"><span>Current role</span><strong>${coach.clubId ? teamTextLink(coach.clubId, false, 'Club') : coach.nationalTeamId ? teamTextLink(coach.nationalTeamId, true, 'National team') : 'Free agent'}</strong><small>${coach.clubId ? 'Club football' : coach.nationalTeamId ? 'International football' : 'Available on market'}</small></article><article class="spotlight-card"><span>Current cycle</span><strong>${coach.seasonsInRole || 0} seasons</strong><small>${coach.status === 'retired' ? 'Completed' : 'In current job'}</small></article><article class="spotlight-card"><span>Record</span><strong>${totals.wins} wins</strong><small>${totals.draws} draws · ${totals.losses} losses</small></article></div></section><section class="panel"><div class="panel-head"><h3>Legacy</h3><a href="#/coach/${coach.id}/honours">Honours</a></div><p class="role-copy">${coach.status === 'retired' ? `${esc(coach.name)} completed a ${coach.careerLength}-season coaching career.` : `${esc(coach.name)} is in season ${Math.min((coach.careerYear || 0) + 1, coach.careerLength || 1)} of a planned ${coach.careerLength}-season career.`}</p>${career.honours.length ? `<div class="trophy-cabinet compact">${groupedRecords(career.honours, 'competitionName').slice(0, 6).map((group) => `<div class="trophy-shelf"><span class="trophy-count">${group.years.length}</span><div><strong>${esc(group.name)}</strong><small>${group.years.sort((a, b) => a - b).map((year) => getSeasonLabel(year)).join(' · ')}</small></div></div>`).join('')}</div>` : '<div class="empty-state compact">No trophies yet.</div>'}</section></div>${coachMatchupPanel(coach)}`;
 }
 
 function ownerPage(id, tabRaw='overview') {
@@ -3968,6 +4035,21 @@ function formArrow(form) {
   return form > 0 ? '<span class="form-arrow up" title="In form">▲</span>' : '<span class="form-arrow down" title="Out of form">▼</span>';
 }
 
+// Personality (v4.7): who the player is, not just how good he is.
+function playerPersonaCard(player) {
+  const persona = playerPersona(player, state.season);
+  if (!persona) return '';
+  const rows = [['Trademark', persona.trademark], ['Celebration', persona.celebration], ['Off the pitch', persona.offPitch]];
+  return `<section class="persona-card rarity-edge-${esc(player.rarity)}"><div class="persona-voice"><div class="persona-type"><span class="block-label">Personality</span><strong>${esc(persona.label)}</strong><small>${esc(persona.line)}</small></div><blockquote class="persona-quote">${esc(persona.quote)}</blockquote><span class="persona-mood mood-${persona.mood.tone}"><i aria-hidden="true"></i>${esc(persona.mood.label)}</span></div><dl class="persona-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></section>`;
+}
+
+function coachPersonaCard(coach) {
+  const persona = coachPersona(coach);
+  if (!persona) return '';
+  const rows = [['On the touchline', persona.touchline], ['Man-management', persona.management]];
+  return `<section class="persona-card rarity-edge-${esc(coach.rarity)}"><div class="persona-voice"><div class="persona-type"><span class="block-label">Temperament</span><strong>${esc(persona.label)}</strong><small>${esc(COACH_PROFILES[coach.profile]?.label || coach.profileLabel || '')}</small></div><blockquote class="persona-quote">${esc(persona.philosophy)}</blockquote></div><dl class="persona-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></section>`;
+}
+
 function playerExtrasPanel(player) {
   const details = getPlayerProfileDetails(state, player.id);
   if (!details) return '';
@@ -3981,7 +4063,7 @@ function playerExtrasPanel(player) {
   const captain = details.captainOf ? `<div><span>Role</span><strong>Captain of ${teamLink(details.captainOf)}</strong></div>` : '';
   const academyClubId = player.academyClubId || (player.academy ? player.spawnClubId : null);
   const academyRow = academyClubId && clubById(academyClubId) ? `<div><span>Academy</span><strong>${teamLink(academyClubId)}</strong></div>` : '';
-  return `<section class="panel"><div class="panel-head"><h3>Personality and outlook</h3>${details.academy ? '<span class="panel-meta">Academy graduate</span>' : ''}</div><div class="identity-list"><div><span>Traits</span><strong class="trait-row">${traits}</strong></div><div><span>Potential</span><strong>${esc(potential)}</strong></div><div><span>Form</span><strong>${esc(details.formLabel)} ${formArrow(details.form)}</strong></div>${academyRow}${captain}${loan}</div></section>`;
+  return `<section class="panel"><div class="panel-head"><h3>Outlook</h3>${details.academy ? '<span class="panel-meta">Academy graduate</span>' : ''}</div><div class="identity-list"><div><span>Traits</span><strong class="trait-row">${traits}</strong></div><div><span>Potential</span><strong>${esc(potential)}</strong></div><div><span>Form</span><strong>${esc(details.formLabel)} ${formArrow(details.form)}</strong></div>${academyRow}${captain}${loan}</div></section>`;
 }
 
 // Injured, suspended and tired markers for squad lists.
@@ -4114,7 +4196,7 @@ function clubPage(id, tabRaw = 'overview') {
     <div class="club-hero-main">
       <h1>${esc(club.name)}</h1>
       <div class="hero-meta">${leagueCountry(club.country) ? `<a href="#/country/${encodeURIComponent(club.country)}/overview">${flag(club.country, 'xs')}<span>${esc(club.country)}</span></a>` : `<span>${flag(club.country, 'xs')}${esc(club.country)}</span>`}<span>${esc(club.city)}</span>${leagueLink}</div>
-      <dl class="hero-facts">${facts.map(([label, value, note]) => `<div><dt>${label}</dt><dd>${value}</dd><small>${note}</small></div>`).join('')}</dl>
+      <dl class="hero-facts">${facts.map(([label, value, note]) => `<div><dt>${label}</dt><dd data-countup>${value}</dd><small>${note}</small></div>`).join('')}</dl>
     </div>
     <div class="hero-side">${favoriteButton('club', club.id)}</div>
   </section>`;
@@ -4427,6 +4509,36 @@ function render() {
   else if (!routeChanged && simLive && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
   overlayEnter = false;
   bind();
+  if (routeChanged && !simLive) runEnterEffects();
+}
+
+// Numbers count up and rating rings fill when a profile opens (v4.7).
+const prefersReducedMotion = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function runEnterEffects() {
+  if (typeof requestAnimationFrame !== 'function' || typeof document.querySelectorAll !== 'function' || prefersReducedMotion()) return;
+  const targets = [...document.querySelectorAll('#main-content [data-countup]')].slice(0, 16);
+  const jobs = targets.map((element) => {
+    const node = [...element.childNodes].find((child) => child.nodeType === 3 && /\d/.test(child.textContent));
+    const match = node?.textContent.match(/^(\D*?)(\d[\d,]*\.?\d*)(.*)$/s);
+    if (!match) return null;
+    const value = Number(match[2].replaceAll(',', ''));
+    if (!Number.isFinite(value) || value === 0) return null;
+    const decimals = (match[2].split('.')[1] || '').length;
+    const commas = match[2].includes(',');
+    const format = (number) => { const fixed = number.toFixed(decimals); return commas ? Number(fixed).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : fixed; };
+    return { node, prefix: match[1], suffix: match[3], value, format };
+  }).filter(Boolean);
+  if (!jobs.length) return;
+  const start = performance.now();
+  const duration = 750;
+  const frame = (now) => {
+    const progress = Math.min(1, (now - start) / duration);
+    const eased = 1 - (1 - progress) ** 3;
+    for (const job of jobs) job.node.textContent = `${job.prefix}${job.format(job.value * eased)}${job.suffix}`;
+    if (progress < 1) requestAnimationFrame(frame);
+  };
+  for (const job of jobs) job.node.textContent = `${job.prefix}${job.format(0)}${job.suffix}`;
+  requestAnimationFrame(frame);
 }
 
 // Live screens (Showcase match, season and offseason runs) repaint many times a second.
@@ -4501,11 +4613,18 @@ function liveHonoursCard() {
   return `<section class="panel live-card live-wide"><div class="panel-head"><h3>Honours so far</h3></div><div class="table-scroll"><table class="data-table"><thead><tr><th>League</th><th>Champions</th><th>Cup</th></tr></thead><tbody>${rows}</tbody></table></div>${europe ? `<div class="archive-list section-gap">${europe}</div>` : ''}</section>`;
 }
 
+let lastLiveWeek = 0;
 function liveSeasonScreen() {
   const week = state.current.week || 0;
+  const screen = liveSeasonScreenMarkup(week);
+  lastLiveWeek = week;
+  return screen;
+}
+
+function liveSeasonScreenMarkup(week) {
   const leagues = LIVE_LEAGUES.map(liveLeagueCard).join('');
   const cups = LIVE_CUPS.map(liveKnockoutCard).join('');
-  return `<section class="live-hero"><div><span class="block-label">${simLive ? 'Season in progress' : state.current.completed ? 'Season complete' : 'Simulation complete'}</span><h2>Week ${week} of 52</h2></div><div class="live-meter"><i style="width:${Math.round(week / 52 * 100)}%"></i></div></section>
+  return `<section class="live-hero"><div><span class="block-label">${simLive ? 'Season in progress' : state.current.completed ? 'Season complete' : 'Simulation complete'}</span><h2 class="live-week" ${week !== lastLiveWeek ? 'data-tick' : ''}>Week ${week} of 52</h2></div><div class="live-meter"><i style="--from:${Math.round(Math.min(lastLiveWeek, week) / 52 * 100)}%;width:${Math.round(week / 52 * 100)}%"></i></div></section>
     <div class="live-grid section-gap">${liveHonoursCard()}</div>
     ${cups ? `<h2 class="section-title section-gap">Knockout football</h2><div class="live-grid">${cups}</div>` : ''}
     <h2 class="section-title section-gap">League leaders</h2><div class="live-grid">${leagues}</div>`;
@@ -4829,8 +4948,20 @@ function syncPostseasonLiveProgress(match) {
 }
 
 function postseasonMinuteDelay(hasGoal = false) {
-  if (hasGoal) return postseasonPlaybackSpeed === 2 ? 650 : 1150;
-  return postseasonPlaybackSpeed === 2 ? 145 : 285;
+  const speed = postseasonPlaybackSpeed;
+  // A goal holds the screen long enough to read the celebration, even at 4×.
+  if (hasGoal) return speed === 4 ? 1500 : speed === 2 ? 1900 : 2400;
+  return speed === 4 ? 70 : speed === 2 ? 145 : 285;
+}
+
+function pausePostseasonMatch() {
+  const match = activePostseasonMatch();
+  if (!match || !postseasonAnimating || postseasonPauseReason === 'penalty-live') return;
+  clearPostseasonMatchTimer();
+  postseasonPauseReason = 'paused';
+  syncPostseasonLiveProgress(match);
+  saveState();
+  render();
 }
 
 async function completeWatchedPostseasonMatch(match, mode = 'watched-continuous') {
@@ -4948,9 +5079,9 @@ function runPostseasonPenaltyShootout() {
       postseasonTimer = setTimeout(() => completeWatchedPostseasonMatch(match), postseasonPlaybackSpeed === 2 ? 500 : 900);
       return;
     }
-    postseasonTimer = setTimeout(step, postseasonPlaybackSpeed === 2 ? 320 : 650);
+    postseasonTimer = setTimeout(step, postseasonPlaybackSpeed === 4 ? 180 : postseasonPlaybackSpeed === 2 ? 320 : 650);
   };
-  postseasonTimer = setTimeout(step, postseasonPlaybackSpeed === 2 ? 260 : 520);
+  postseasonTimer = setTimeout(step, postseasonPlaybackSpeed === 4 ? 140 : postseasonPlaybackSpeed === 2 ? 260 : 520);
 }
 
 async function quickPostseasonMatch() {
@@ -5384,9 +5515,10 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'watch-postseason-match' || action === 'continue-postseason-match') runPostseasonContinuousMatch();
   if (action === 'continue-postseason-penalties') runPostseasonPenaltyShootout();
+  if (action === 'pause-postseason-match') pausePostseasonMatch();
   if (action === 'quick-postseason-match') await quickPostseasonMatch();
   if (action === 'postseason-speed') {
-    postseasonPlaybackSpeed = Number(target.dataset.speed) === 2 ? 2 : 1;
+    postseasonPlaybackSpeed = [1, 2, 4].includes(Number(target.dataset.speed)) ? Number(target.dataset.speed) : 1;
     render();
   }
   if (action === 'postseason-to-awards') {
@@ -5461,6 +5593,16 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === ' ' && postseasonMatchModalId && !event.target?.closest?.('input, textarea, select, button, a')) {
+    const match = activePostseasonMatch();
+    if (match && !match.resolved) {
+      event.preventDefault();
+      if (postseasonAnimating) pausePostseasonMatch();
+      else if (postseasonPauseReason === 'penalties') runPostseasonPenaltyShootout();
+      else if (postseasonPauseReason !== 'penalty-live') runPostseasonContinuousMatch();
+    }
+    return;
+  }
   if (event.key !== 'Escape') return;
   const openMenu = document.querySelector?.('.sys-menu[open]');
   if (openMenu) { openMenu.removeAttribute('open'); openMenu.querySelector('summary')?.focus(); return; }

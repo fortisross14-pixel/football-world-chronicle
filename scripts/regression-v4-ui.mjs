@@ -87,7 +87,7 @@ if (injured) expect('player injury history', visit(`#/player/${injured.id}/stati
 
 // Phase 4: personality, potential, form, captain and loans.
 const youngster = world.players.find((player) => player.status === 'active' && player.careerYear <= 2 && player.clubId);
-expect('player personality panel', visit(`#/player/${youngster.id}/overview`), ['Personality and outlook', 'Potential', 'Form']);
+expect('player personality panel', visit(`#/player/${youngster.id}/overview`), ['persona-card', 'Trademark', 'Celebration', 'Off the pitch', 'Outlook', 'Potential', 'Form']);
 expect('club captain chip', visit(`#/club/${club.id}/squad`), ['captain-chip']);
 expect('loans tab', visit('#/transfers/loans'), ['Loan moves', 'Loans this season']);
 

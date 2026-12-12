@@ -1,5 +1,25 @@
 # v4 match engine and player model (in progress)
 
+## v4.8 — Match controls on top, personality, motion
+
+### Showcase matches
+- Match controls sit in a bar pinned to the top of the match window and stay visible while scrolling: live clock and score, 1× / 2× / 4×, Pause / Resume, Quick Simulate, and every "Continue" (second half, extra time, penalties). Full time has "Back to the Showcase" at the top too.
+- Pause mid-match (Space also pauses and resumes). 4× speed added. A goal holds the screen a little longer so the celebration can be read.
+- A small live pitch follows the play: the ball drifts with possession and jumps to the box where a chance, corner or goal came from.
+- Goals: confetti in the scoring side's colours, a sheen across the goal card, a scoreboard jolt and the scorer's own celebration. New feed lines slide in from their team's side. Champions get falling confetti and a trophy lift.
+- Pre-match press: both coaches speak before kick-off; after full time each coach reacts to the result.
+
+### Personality (src/personality.js, UI-only, nothing stored)
+- Players: a personality type (The Maestro, The Showman, The Silent Assassin, The Enforcer, The Prodigy…), a nickname for Rare and above, a quote that follows his mood (Buzzing, Settled, Frustrated, Wants a move), a trademark, a goal celebration and an off-the-pitch detail. Shown in a card at the top of the player overview; the nickname sits under the name.
+- Coaches: a temperament (Fiery, Cerebral, Stoic, Animated, Mentor), a nickname for Epic and above, a football philosophy quote, touchline behaviour and man-management style.
+- Hot-headed players' cards get a remark in the match feed.
+- Derived from the id, traits, position, coach profile, happiness and form, so every save gets it and the same person always keeps the same nickname and habits.
+
+### Motion
+- Pages arrive in sequence; profile names, portraits and nicknames animate in; hero numbers count up; the rating ring fills; Epic+ portraits get a card sheen. Tabs, cards and buttons respond to the pointer.
+- Live season runs: the progress meter grows week to week.
+- Everything respects the reduced-motion setting.
+
 ## v4.7 — Breakout stars move up, rich clubs spend
 
 ### Breakout stars
